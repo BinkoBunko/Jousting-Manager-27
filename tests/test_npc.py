@@ -22,8 +22,8 @@ def test_constructor_preserves_supplied_values():
 
 
 def test_constructor_generates_values_for_missing_fields(monkeypatch):
-    choices = iter(("Arin", "Ashford", "Dwarf", "Damaran"))
-    gauss_values = iter((12.6, 7.4, 15.7))
+    choices = iter(("Arin", "Ashford", "Dwarf", "Damaran", 1, True))
+    gauss_values = iter((12.6,))
     monkeypatch.setattr(npc.random, "choice", lambda options: next(choices))
     monkeypatch.setattr(npc.random, "gauss", lambda mean, deviation: next(gauss_values))
     monkeypatch.setattr(npc.random, "sample", lambda population, k: [10, 30, 50, 70, 90])
@@ -33,8 +33,7 @@ def test_constructor_generates_values_for_missing_fields(monkeypatch):
     assert jouster.name == "Arin Ashford"
     assert jouster.race == "Dwarf"
     assert jouster.nationality == "Damaran"
-    assert jouster.stats == {"strength": 13, "animalHandling": 7, "ac": 16, "proficiency": 2}
-    assert jouster.shield_proficient is True
+    assert jouster.stats == {"proficiency": 2, "strength": 13, "animalHandling": 2, "ac": 16, "shield_proficient": True}
     assert jouster.tendencies == {
         "none": 10,
         "aggressive": 20,

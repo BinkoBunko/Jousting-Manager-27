@@ -6,9 +6,9 @@ from npc import Npc
 
 
 def make_npc(name="Arin", strength=14, ac=14, animal_handling=6, proficiency=2, shield=True):
-    stats = {"strength": strength, "animalHandling": animal_handling, "ac": ac, "proficiency": proficiency}
+    stats = {"strength": strength, "animalHandling": animal_handling, "ac": ac, "proficiency": proficiency, "shield_proficient": shield}
     tendencies = {"none": 100, "aggressive": 0, "defensive": 0, "braced": 0, "highInSaddle": 0, "eyesFixed": 0}
-    return Npc(name, "Human", "Damaran", stats, tendencies, shield_proficient=shield)
+    return Npc(name, "Human", "Damaran", stats, tendencies)
 
 
 def script_rolls(monkeypatch, *values):
@@ -19,7 +19,7 @@ def script_rolls(monkeypatch, *values):
 def test_lance_attack_adds_proficiency_and_maneuver_bonus(monkeypatch):
     # d20 10 + Str mod 2 + proficiency 2 + aggressive 5 = 19, vs AC 14 + shield 2 - aggressive 5 = 11.
     attacker = Jouster(make_npc("A", strength=14, proficiency=2))
-    defender = Jouster(make_npc("B", ac=14, shield=True))
+    defender = Jouster(make_npc("B", strength=10, ac=14, shield=True))
     script_rolls(monkeypatch, 10, 7, 2)  # attack d20, damage d12, brace d20
     log = []
 
@@ -42,7 +42,7 @@ def test_defensive_maneuver_raises_effective_ac():
 
 def test_brace_failure_unhorses_and_success_keeps_rider(monkeypatch):
     attacker = Jouster(make_npc("A"))
-    defender = Jouster(make_npc("B", animal_handling=6))
+    defender = Jouster(make_npc("B", strength=10, animal_handling=6))
 
     script_rolls(monkeypatch, 20, 8, 3)  # hit, damage 8+2=10, brace 3+6=9 < 10
     assert joust.lance_strike(attacker, "none", defender, "none", []) is True

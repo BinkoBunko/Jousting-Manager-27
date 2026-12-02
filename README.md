@@ -71,7 +71,7 @@ A match ends when one jouster is unhorsed (and the other is not), or when a jous
   "name": "Eryn Caldwell",
   "race": "Dwarf",
   "nationality": "Damaran",
-  "stats": { "strength": 10, "animalHandling": 4, "ac": 10, "proficiency": 2 },
+  "stats": { "proficiency": 2, "strength": 10, "animalHandling": 4, "ac": 16, "shield_proficient": true },
   "tendencies": {
     "none": 10,
     "aggressive": 18,
@@ -79,8 +79,7 @@ A match ends when one jouster is unhorsed (and the other is not), or when a jous
     "braced": 25,
     "highInSaddle": 22,
     "eyesFixed": 17
-  },
-  "shieldProficient": true
+  }
 }
 ```
 

@@ -22,10 +22,13 @@ class Npc:
     def generate_npc_stats(self):
         # Randomly generate NPC stats and tendencies
         stats = {}
-        stats["strength"] = round(random.gauss(AVG_STR, STD_DEV_STR))
-        stats["animalHandling"] = round(random.gauss(AVG_ANIMAL_HANDLING, STD_DEV_ANIMAL_HANDLING))
-        stats["ac"] = round(random.gauss(AVG_AC, STD_DEV_AC))
         stats["proficiency"] = DEFAULT_PROFICIENCY
+        stats["strength"] = round(random.gauss(AVG_STR, STD_DEV_STR))
+        stats["animalHandling"] = stats["proficiency"] * random.choice([0, 1, 1, 1, 1, 1, 1, 1, 2, 2])  # Random animal handling skill based on proficiency
+        stats["ac"] = 16
+        stats["shield_proficient"] = random.choice([True, True, True, True, True, True, True, True, False, False])  # Randomly assign shield proficiency with a bias towards True
+
+        
         return stats
 
     def generate_npc_tendencies(self):
@@ -36,7 +39,7 @@ class Npc:
         bounds = [0] + cuts + [100]
         return {name: bounds[i + 1] - bounds[i] for i, name in enumerate(names)}
 
-    def __init__(self, name: str|None, race: str|None, nationality: str|None, stats: dict|None = None, tendencies: dict|None = None, shield_proficient: bool = True):
+    def __init__(self, name: str|None, race: str|None, nationality: str|None, stats: dict|None = None, tendencies: dict|None = None):
         if name is None:
             name = self.generate_npc_name()
         if race is None:
@@ -54,7 +57,6 @@ class Npc:
         self.nationality = nationality
         self.stats = stats
         self.tendencies = tendencies
-        self.shield_proficient = shield_proficient
 
     def __str__(self) -> str:
         return (

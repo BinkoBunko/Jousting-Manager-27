@@ -2,7 +2,6 @@ from dataclasses import dataclass, field
 
 import dice
 from npc import Npc
-from variables import DEFAULT_PROFICIENCY
 
 LANCE_LIMIT = 3
 SHIELD_AC_BONUS = 2
@@ -26,10 +25,6 @@ def strength_modifier(npc):
     return (npc.stats["strength"] - 10) // 2
 
 
-def proficiency(npc):
-    return npc.stats.get("proficiency", DEFAULT_PROFICIENCY)
-
-
 def maneuver_from_roll(tendencies, roll):
     upper = 0
     for maneuver in MANEUVERS:
@@ -44,7 +39,7 @@ def choose_maneuver(npc):
 
 
 def effective_ac(npc, maneuver):
-    shield = SHIELD_AC_BONUS if npc.shield_proficient else 0
+    shield = SHIELD_AC_BONUS if npc.stats["shield_proficient"] else 0
     return npc.stats["ac"] + shield + MANEUVERS[maneuver][1]
 
 
@@ -86,7 +81,7 @@ def lance_strike(attacker, attack_maneuver, defender, defend_maneuver, log):
     attack = (
         roll_total("1d20")
         + strength_modifier(attacker.npc)
-        + proficiency(attacker.npc)
+        + attacker.npc.stats["proficiency"]
         + MANEUVERS[attack_maneuver][0]
     )
     target = effective_ac(defender.npc, defend_maneuver)
@@ -102,7 +97,7 @@ def lance_strike(attacker, attack_maneuver, defender, defend_maneuver, log):
         outcome = apply_eyes_fixed_injury(defender, roll_total("1d20"))
         log.append(f"  {defender.name} (Eyes Fixed) injury: {outcome}")
 
-    brace = roll_total("1d20") + defender.npc.stats["animalHandling"] + MANEUVERS[defend_maneuver][2]
+    brace = roll_total("1d20") + strength_modifier(defender.npc) + defender.npc.stats["animalHandling"] + MANEUVERS[defend_maneuver][2]
     if brace >= damage:
         log.append(f"  {defender.name} braces ({brace} vs DC {damage}): stays mounted")
         return False
