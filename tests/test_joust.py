@@ -124,3 +124,53 @@ def test_tie_at_lance_limit_continues_until_one_is_ahead(monkeypatch):
 
     assert result.winner.name == "A"
     assert result.passes == 3
+
+
+def test_match_session_matches_run_match_for_same_rolls(monkeypatch):
+    # Maneuver rolls 1 pick "none" for both; A: attack 20 hits, damage 12, B: brace 1 fails; B: attack 1 misses.
+    rolls = [1, 1, 20, 12, 1, 1]
+    a, b = make_npc("A", strength=14), make_npc("B", strength=10, animal_handling=0)
+
+    session = joust.MatchSession(a, b)
+    for value in rolls:
+        session.submit(value)
+
+    script_rolls(monkeypatch, *rolls)
+    expected = joust.run_match(make_npc("A", strength=14), make_npc("B", strength=10, animal_handling=0))
+
+    assert session.result.winner.name == expected.winner.name == "A"
+    assert session.result.log == expected.log
+    assert session.rolls == rolls
+
+
+def test_match_session_requests_describe_each_roll():
+    session = joust.MatchSession(make_npc("A", strength=14), make_npc("B", strength=10))
+    kinds = []
+    for value in (1, 1, 20, 12):
+        kinds.append((session.request.actor, session.request.kind, session.request.sides))
+        session.submit(value)
+
+    assert kinds == [("A", "maneuver", 100), ("B", "maneuver", 100), ("A", "attack", 20), ("A", "damage", 12)]
+    assert (session.request.actor, session.request.kind) == ("B", "brace")
+    assert session.request.modifier == 6  # B: Str 10 (+0) + animal handling 6
+    assert session.request.target == 14  # A's damage: d12 roll 12 + Str mod 2
+
+
+def test_match_session_rejects_out_of_range_rolls():
+    session = joust.MatchSession(make_npc("A"), make_npc("B"))
+
+    with pytest.raises(ValueError):
+        session.submit(101)
+    with pytest.raises(ValueError):
+        session.submit(0)
+    assert session.rolls == []
+
+
+def test_match_session_auto_roll_completes_a_match():
+    session = joust.MatchSession(make_npc("A", strength=20), make_npc("B", strength=1))
+    while session.result is None:
+        session.auto()
+
+    assert session.result.winner.name in ("A", "B")
+    with pytest.raises(RuntimeError):
+        session.submit(1)

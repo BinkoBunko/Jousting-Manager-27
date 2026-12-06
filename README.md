@@ -10,7 +10,12 @@ Rules reference: [JOUSTING_RULES.md](JOUSTING_RULES.md) (from [Homebrew Homuncul
   - **Stats** (Strength, Animal Handling, AC) drawn from normal distributions.
   - **Tendencies** (Aggressive, Defensive, Braced, High in Saddle, Eyes Fixed) as whole numbers that sum to 100, so each tendency maps to a range of d100 results (1 to 100). Each tendency gets at least 1.
 - **Stat distributions** are configured in [variables.py](variables.py) (means and standard deviations).
-- **Persistence** ([db.py](db.py)): NPCs are appended to `db.json`, which is created on first use. The file is git-ignored, so each machine keeps its own data.
+- **Persistence** ([db.py](db.py)): NPCs are stored in `db.json`, which is created on first use. The file is git-ignored, so each machine keeps its own data. NPCs have a stable `id`; older records get one the first time they are loaded.
+- **GUI** ([app.py](app.py), [ui/](ui/)): CustomTkinter app with three tabs:
+  - **Tournament**: pick roster NPCs (plus optional random ones), seed, and play. Each match can be auto-simulated or played roll by roll. Tournaments are saved after every action and can be resumed, including a half-played match.
+  - **Match**: a single match between two roster NPCs, played roll by roll.
+  - **NPCs**: create, edit, delete and generate NPCs. Selecting one shows its maneuver d100 ranges, and a lookup box turns a physically rolled d100 into a maneuver.
+- **Manual rolling**: in a roll-by-roll match, each prompt shows the die, modifier and target. Type the die result (the preview shows the outcome) or click Auto-roll. Both riders' tendency tables stay visible for the maneuver rolls.
 
 ## Project Structure
 
@@ -21,8 +26,10 @@ Rules reference: [JOUSTING_RULES.md](JOUSTING_RULES.md) (from [Homebrew Homuncul
 | `db.py` | Load and save NPC records in `db.json` |
 | `joust.py` | 1v1 match engine: runs passes between two NPCs until a winner is decided |
 | `dice.py` | Dice expression and structured roll helpers |
-| `appConsole.py` | Command-line entry point that generates and reports NPCs (for development) |
-| `app.py` | Reserved for the GUI (currently empty) |
+| `tournament.py` | Bracket, seeding, per-match play, and saving/resuming tournaments |
+| `appConsole.py` | Command-line tournament runner (for development) |
+| `app.py` | CustomTkinter GUI entry point |
+| `ui/` | GUI views, widgets, and `presenter.py` (UI logic without tkinter, unit tested) |
 | `JOUSTING_RULES.md` | Jousting rules and maneuver summary |
 | `requirements.txt` | Python dependencies |
 
@@ -30,9 +37,10 @@ Rules reference: [JOUSTING_RULES.md](JOUSTING_RULES.md) (from [Homebrew Homuncul
 
 - Python 3.10 or newer (the code uses `str | None` type hints).
 - Dependencies listed in `requirements.txt`:
-  - `customtkinter` (for the planned GUI)
+  - `customtkinter` (GUI)
   - `darkdetect`
   - `packaging`
+  - `pytest` (tests)
 
 ## Setup
 
@@ -52,7 +60,9 @@ To run the UI:
 python app.py
 ```
 
-WIP
+Tournaments saved before resuming was supported (names only) are listed read-only as history.
+
+Run the tests with `python -m pytest`.
 
 To run a simulated 1v1 match between two random NPCs and print the pass-by-pass log:
 
@@ -68,6 +78,7 @@ A match ends when one jouster is unhorsed (and the other is not), or when a jous
 
 ```json
 {
+  "id": "3f2a9c1e5b7d4e0f8a6b2c1d9e8f7a60",
   "name": "Eryn Caldwell",
   "race": "Dwarf",
   "nationality": "Damaran",
@@ -88,9 +99,7 @@ A match ends when one jouster is unhorsed (and the other is not), or when a jous
 These are noted in the source code:
 
 - Connect name generation to a name generator API.
-- Manual npc creation.
 - Move races and nationalities into the database or a game data source.
 - Base tendencies on stats (for example, high Animal Handling makes riding braced less likely).
-- Build the GUI in `app.py` with CustomTkinter.
-- Tournament simulator functionality.
+- The optional "Reading opponents" rule (Insight vs Animal Handling) is not modeled.
 - And more!

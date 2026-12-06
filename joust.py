@@ -34,8 +34,44 @@ def maneuver_from_roll(tendencies, roll):
     return "none"
 
 
+@dataclass
+class RollRequest:
+    """A die roll the match is waiting on; the caller supplies the raw die result."""
+
+    actor: str
+    kind: str  # maneuver, attack, damage, injury or brace
+    sides: int
+    prompt: str
+    modifier: int = 0
+    target: int | None = None  # AC for attacks, DC for braces
+    npc: Npc | None = None
+
+    @property
+    def expression(self):
+        return f"1d{self.sides}"
+
+
+def auto_roll(request):
+    return roll_total(request.expression)
+
+
+def drive(steps, roller=auto_roll):
+    """Run a roll-request generator to completion, answering each request with `roller`."""
+    try:
+        request = next(steps)
+        while True:
+            request = steps.send(roller(request))
+    except StopIteration as stop:
+        return stop.value
+
+
+def choose_maneuver_steps(npc):
+    roll = yield RollRequest(npc.name, "maneuver", 100, f"{npc.name}: roll maneuver", npc=npc)
+    return maneuver_from_roll(npc.tendencies, roll)
+
+
 def choose_maneuver(npc):
-    return maneuver_from_roll(npc.tendencies, roll_total("1d100"))
+    return drive(choose_maneuver_steps(npc))
 
 
 def effective_ac(npc, maneuver):
@@ -76,28 +112,34 @@ def apply_eyes_fixed_injury(jouster, roll):
     return "no injury"
 
 
-def lance_strike(attacker, attack_maneuver, defender, defend_maneuver, log):
-    """Resolve one lance attack. Returns True if the defender is unhorsed."""
-    attack = (
-        roll_total("1d20")
-        + strength_modifier(attacker.npc)
-        + attacker.npc.stats["proficiency"]
-        + MANEUVERS[attack_maneuver][0]
-    )
+def lance_strike_steps(attacker, attack_maneuver, defender, defend_maneuver, log):
+    """Resolve one lance attack, yielding a RollRequest per die. Returns True if the defender is unhorsed."""
+    attack_bonus = strength_modifier(attacker.npc) + attacker.npc.stats["proficiency"] + MANEUVERS[attack_maneuver][0]
     target = effective_ac(defender.npc, defend_maneuver)
+    roll = yield RollRequest(
+        attacker.name, "attack", 20,
+        f"{attacker.name} ({attack_maneuver}) attacks {defender.name} ({defend_maneuver})",
+        attack_bonus, target,
+    )
+    attack = roll + attack_bonus
     if attack < target:
         log.append(f"  {attacker.name} attacks ({attack} vs AC {target}): miss")
         return False
 
     attacker.hits += 1
-    damage = max(0, roll_total("1d12") + strength_modifier(attacker.npc))
+    damage_bonus = strength_modifier(attacker.npc)
+    roll = yield RollRequest(attacker.name, "damage", 12, f"{attacker.name} hit: roll damage", damage_bonus)
+    damage = max(0, roll + damage_bonus)
     log.append(f"  {attacker.name} hits ({attack} vs AC {target}) for {damage}; lance broken")
 
     if defend_maneuver == "eyesFixed":
-        outcome = apply_eyes_fixed_injury(defender, roll_total("1d20"))
+        roll = yield RollRequest(defender.name, "injury", 20, f"{defender.name} (Eyes Fixed): roll injury")
+        outcome = apply_eyes_fixed_injury(defender, roll)
         log.append(f"  {defender.name} (Eyes Fixed) injury: {outcome}")
 
-    brace = roll_total("1d20") + strength_modifier(defender.npc) + defender.npc.stats["animalHandling"] + MANEUVERS[defend_maneuver][2]
+    brace_bonus = strength_modifier(defender.npc) + defender.npc.stats["animalHandling"] + MANEUVERS[defend_maneuver][2]
+    roll = yield RollRequest(defender.name, "brace", 20, f"{defender.name}: roll brace", brace_bonus, damage)
+    brace = roll + brace_bonus
     if brace >= damage:
         log.append(f"  {defender.name} braces ({brace} vs DC {damage}): stays mounted")
         return False
@@ -105,14 +147,23 @@ def lance_strike(attacker, attack_maneuver, defender, defend_maneuver, log):
     return True
 
 
+def lance_strike(attacker, attack_maneuver, defender, defend_maneuver, log):
+    """Resolve one lance attack. Returns True if the defender is unhorsed."""
+    return drive(lance_strike_steps(attacker, attack_maneuver, defender, defend_maneuver, log))
+
+
+def pass_steps(a, b, log):
+    maneuver_a = yield from choose_maneuver_steps(a.npc)
+    maneuver_b = yield from choose_maneuver_steps(b.npc)
+    log.append(f"  {a.name}: {maneuver_a} | {b.name}: {maneuver_b}")
+    b_unhorsed = yield from lance_strike_steps(a, maneuver_a, b, maneuver_b, log)
+    a_unhorsed = yield from lance_strike_steps(b, maneuver_b, a, maneuver_a, log)
+    return a_unhorsed, b_unhorsed
+
+
 def run_pass(a, b, log):
     """Play one pass with simultaneous attacks. Returns (a_unhorsed, b_unhorsed)."""
-    maneuver_a = choose_maneuver(a.npc)
-    maneuver_b = choose_maneuver(b.npc)
-    log.append(f"  {a.name}: {maneuver_a} | {b.name}: {maneuver_b}")
-    b_unhorsed = lance_strike(a, maneuver_a, b, maneuver_b, log)
-    a_unhorsed = lance_strike(b, maneuver_b, a, maneuver_a, log)
-    return a_unhorsed, b_unhorsed
+    return drive(pass_steps(a, b, log))
 
 
 @dataclass
@@ -124,8 +175,25 @@ class MatchResult:
     log: list[str]
 
 
-def run_match(npc_a, npc_b, lance_limit=LANCE_LIMIT):
-    a, b = Jouster(npc_a), Jouster(npc_b)
+def _decide(a, b, a_unhorsed, b_unhorsed, lance_limit, passes, log):
+    """Return the MatchResult if the pass ended the match, else None."""
+    if a_unhorsed != b_unhorsed:
+        winner, loser = (b, a) if a_unhorsed else (a, b)
+        return MatchResult(winner.npc, loser.npc, "opponent unhorsed", passes, log)
+    if a_unhorsed and b_unhorsed:
+        # Both unhorsed on the same pass: the joust continues.
+        return None
+    if a.hits != b.hits and max(a.hits, b.hits) >= lance_limit:
+        winner, loser = (a, b) if a.hits > b.hits else (b, a)
+        return MatchResult(winner.npc, loser.npc, f"reached {lance_limit} lances", passes, log)
+    return None
+
+
+def run_match(npc_a, npc_b, lance_limit=LANCE_LIMIT, jouster_a=None, jouster_b=None):
+    # Passed-in jousters keep their eyes and scars but start the match with 0 hits.
+    a = jouster_a or Jouster(npc_a)
+    b = jouster_b or Jouster(npc_b)
+    a.hits = b.hits = 0
     log = []
     passes = 0
     while True:
@@ -133,16 +201,50 @@ def run_match(npc_a, npc_b, lance_limit=LANCE_LIMIT):
         log.append(f"Pass {passes}")
         a_unhorsed, b_unhorsed = run_pass(a, b, log)
         log.append(f"  Score: {a.name} {a.hits} - {b.name} {b.hits}")
+        result = _decide(a, b, a_unhorsed, b_unhorsed, lance_limit, passes, log)
+        if result:
+            return result
 
-        if a_unhorsed != b_unhorsed:
-            winner, loser = (b, a) if a_unhorsed else (a, b)
-            return MatchResult(winner.npc, loser.npc, "opponent unhorsed", passes, log)
-        if a_unhorsed and b_unhorsed:
-            # Both unhorsed on the same pass: the joust continues.
-            continue
-        if a.hits != b.hits and max(a.hits, b.hits) >= lance_limit:
-            winner, loser = (a, b) if a.hits > b.hits else (b, a)
-            return MatchResult(winner.npc, loser.npc, f"reached {lance_limit} lances", passes, log)
+
+class MatchSession:
+    """A match played one roll at a time: answer `request` with submit() or auto() until `result` is set."""
+
+    def __init__(self, npc_a, npc_b, lance_limit=LANCE_LIMIT, jouster_a=None, jouster_b=None):
+        self.a = jouster_a or Jouster(npc_a)
+        self.b = jouster_b or Jouster(npc_b)
+        self.a.hits = self.b.hits = 0
+        self.lance_limit = lance_limit
+        self.log = []
+        self.rolls = []  # raw die results in order, enough to replay the match
+        self.passes = 0
+        self.result = None
+        self._steps = self._play()
+        self.request = next(self._steps)
+
+    def _play(self):
+        while True:
+            self.passes += 1
+            self.log.append(f"Pass {self.passes}")
+            a_unhorsed, b_unhorsed = yield from pass_steps(self.a, self.b, self.log)
+            self.log.append(f"  Score: {self.a.name} {self.a.hits} - {self.b.name} {self.b.hits}")
+            result = _decide(self.a, self.b, a_unhorsed, b_unhorsed, self.lance_limit, self.passes, self.log)
+            if result:
+                return result
+
+    def submit(self, value):
+        if self.result is not None:
+            raise RuntimeError("Match is already complete")
+        if not 1 <= value <= self.request.sides:
+            raise ValueError(f"Roll must be between 1 and {self.request.sides}")
+        self.rolls.append(value)
+        try:
+            self.request = self._steps.send(value)
+        except StopIteration as stop:
+            self.request = None
+            self.result = stop.value
+
+    def auto(self):
+        self.submit(auto_roll(self.request))
 
 
 if __name__ == "__main__":

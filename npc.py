@@ -1,5 +1,24 @@
 import random
+import uuid
 from variables import *
+
+# Tendency keys in d100 lookup order; must match joust.MANEUVERS.
+TENDENCY_ORDER = ("none", "aggressive", "defensive", "braced", "highInSaddle", "eyesFixed")
+
+
+def tendency_ranges(tendencies: dict) -> list[tuple[str, int, int] | tuple[str, None, None]]:
+    """(maneuver, low, high) d100 bounds in lookup order; (maneuver, None, None) when it can't be rolled."""
+    ranges = []
+    upper = 0
+    for name in TENDENCY_ORDER:
+        count = tendencies.get(name, 0)
+        if count <= 0:
+            ranges.append((name, None, None))
+            continue
+        ranges.append((name, upper + 1, upper + count))
+        upper += count
+    return ranges
+
 
 class Npc:
     def generate_npc_name(self):
@@ -39,7 +58,7 @@ class Npc:
         bounds = [0] + cuts + [100]
         return {name: bounds[i + 1] - bounds[i] for i, name in enumerate(names)}
 
-    def __init__(self, name: str|None, race: str|None, nationality: str|None, stats: dict|None = None, tendencies: dict|None = None):
+    def __init__(self, name: str|None, race: str|None, nationality: str|None, stats: dict|None = None, tendencies: dict|None = None, id: str|None = None):
         if name is None:
             name = self.generate_npc_name()
         if race is None:
@@ -52,11 +71,28 @@ class Npc:
             tendencies = self.generate_npc_tendencies()
 
 
+        self.id = id or uuid.uuid4().hex
         self.name = name
         self.race = race
         self.nationality = nationality
         self.stats = stats
         self.tendencies = tendencies
+
+    def to_dict(self) -> dict:
+        return {
+            "id": self.id,
+            "name": self.name,
+            "race": self.race,
+            "nationality": self.nationality,
+            "stats": self.stats,
+            "tendencies": self.tendencies,
+        }
+
+    @classmethod
+    def from_dict(cls, record: dict) -> "Npc":
+        # Older records lack proficiency and shield_proficient.
+        stats = {"proficiency": DEFAULT_PROFICIENCY, "shield_proficient": False, **record["stats"]}
+        return cls(record["name"], record["race"], record["nationality"], stats, dict(record["tendencies"]), record.get("id"))
 
     def __str__(self) -> str:
         return (

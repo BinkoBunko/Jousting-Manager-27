@@ -78,3 +78,40 @@ def test_string_representations():
     assert repr(jouster) == (
         "Npc(name='Arin Ashford', race='Elf', nationality='Damaran')"
     )
+
+
+def test_tendency_ranges_are_cumulative_in_lookup_order():
+    tendencies = {"none": 10, "aggressive": 20, "defensive": 0, "braced": 30, "highInSaddle": 30, "eyesFixed": 10}
+
+    assert npc.tendency_ranges(tendencies) == [
+        ("none", 1, 10),
+        ("aggressive", 11, 30),
+        ("defensive", None, None),
+        ("braced", 31, 60),
+        ("highInSaddle", 61, 90),
+        ("eyesFixed", 91, 100),
+    ]
+
+
+def test_tendency_ranges_treat_missing_keys_as_unrollable():
+    ranges = dict((name, (low, high)) for name, low, high in npc.tendency_ranges({"none": 100}))
+
+    assert ranges["none"] == (1, 100)
+    assert ranges["aggressive"] == (None, None)
+
+
+def test_tendency_ranges_agree_with_maneuver_from_roll():
+    import joust
+
+    generated = Npc(None, None, None)
+    for name, low, high in npc.tendency_ranges(generated.tendencies):
+        if low is not None:
+            assert joust.maneuver_from_roll(generated.tendencies, low) == name
+            assert joust.maneuver_from_roll(generated.tendencies, high) == name
+
+
+def test_npc_id_is_unique_and_round_trips():
+    a, b = Npc(None, None, None), Npc(None, None, None)
+
+    assert a.id != b.id
+    assert Npc.from_dict(a.to_dict()).id == a.id
