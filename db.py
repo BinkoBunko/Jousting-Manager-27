@@ -1,5 +1,6 @@
 import json
 import os
+import sys
 import tempfile
 import uuid
 from pathlib import Path
@@ -8,8 +9,10 @@ from typing import Any, Iterable
 from npc import Npc
 
 
-DATABASE_PATH = Path(__file__).with_name("db.json")
-TOURNAMENTS_PATH = Path(__file__).with_name("tournaments.json")
+# A frozen one-file build unpacks __file__ into a temp dir that is wiped on exit.
+_DATA_DIR = Path(sys.executable).parent if getattr(sys, "frozen", False) else Path(__file__).parent
+DATABASE_PATH = _DATA_DIR / "db.json"
+TOURNAMENTS_PATH = _DATA_DIR / "tournaments.json"
 
 
 def _read(path: Path) -> list[dict[str, Any]]:
