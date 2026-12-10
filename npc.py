@@ -44,8 +44,8 @@ class Npc:
         stats["proficiency"] = DEFAULT_PROFICIENCY
         stats["strength"] = round(random.gauss(AVG_STR, STD_DEV_STR))
         stats["animalHandling"] = stats["proficiency"] * random.choice([0, 1, 1, 1, 1, 1, 1, 1, 2, 2])  # Random animal handling skill based on proficiency
-        stats["ac"] = 16
-        stats["shield_proficient"] = random.choice([True, True, True, True, True, True, True, True, False, False])  # Randomly assign shield proficiency with a bias towards True
+        stats["ac"] = 18 #Full Plate Armor
+        stats["shield_proficient"] = True #Competetive jousters are assumed to be proficient with shields, but this could be changed by the user via the UI.
 
         
         return stats
