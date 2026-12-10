@@ -22,8 +22,9 @@ def test_constructor_preserves_supplied_values():
 
 
 def test_constructor_generates_values_for_missing_fields(monkeypatch):
-    choices = iter(("Arin", "Ashford", "Dwarf", "Damaran", 1, True))
+    choices = iter(("Dwarf", "Damaran", 1, True))
     gauss_values = iter((12.6,))
+    monkeypatch.setattr(npc.DnD.Dwarf, "generate", staticmethod(lambda: "Arin Ashford"))
     monkeypatch.setattr(npc.random, "choice", lambda options: next(choices))
     monkeypatch.setattr(npc.random, "gauss", lambda mean, deviation: next(gauss_values))
     monkeypatch.setattr(npc.random, "sample", lambda population, k: [10, 30, 50, 70, 90])
@@ -42,6 +43,12 @@ def test_constructor_generates_values_for_missing_fields(monkeypatch):
         "highInSaddle": 20,
         "eyesFixed": 10,
     }
+
+
+def test_generated_name_is_nonempty_for_each_race_and_unknown_race():
+    for race in ("Human", "Elf", "Dwarf", "Unknown"):
+        name = Npc(None, race, "Damaran", {}, {}).name
+        assert isinstance(name, str) and name.strip()
 
 
 def test_generated_tendencies_are_positive_and_sum_to_100(monkeypatch):

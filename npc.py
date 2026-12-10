@@ -1,6 +1,9 @@
 import random
 import uuid
+from FantasyNameGenerator import DnD
 from variables import *
+
+RACE_NAME_GENERATORS = {"Human": DnD.Human, "Elf": DnD.Elf, "Dwarf": DnD.Dwarf}
 
 # Tendency keys in d100 lookup order; must match joust.MANEUVERS.
 TENDENCY_ORDER = ("none", "aggressive", "defensive", "braced", "highInSaddle", "eyesFixed")
@@ -21,12 +24,8 @@ def tendency_ranges(tendencies: dict) -> list[tuple[str, int, int] | tuple[str, 
 
 
 class Npc:
-    def generate_npc_name(self):
-        # Generate a random name for the NPC
-        #TODO: Hookup to name generator API
-        first_names = ["Arin", "Bryn", "Cai", "Dara", "Eryn", "Finn", "Gwen", "Hale", "Iris", "Jace"]
-        last_names = ["Ashford", "Blackwood", "Caldwell", "Davenport", "Everhart", "Fairchild", "Grayson", "Hawthorne"]
-        return f"{random.choice(first_names)} {random.choice(last_names)}"
+    def generate_npc_name(self, race: str|None = None):
+        return RACE_NAME_GENERATORS.get(race, DnD.Human).generate()
 
     def generate_npc_race(self):
         # Randomly select a race for the NPC
@@ -59,10 +58,10 @@ class Npc:
         return {name: bounds[i + 1] - bounds[i] for i, name in enumerate(names)}
 
     def __init__(self, name: str|None, race: str|None, nationality: str|None, stats: dict|None = None, tendencies: dict|None = None, id: str|None = None):
-        if name is None:
-            name = self.generate_npc_name()
         if race is None:
             race = self.generate_npc_race()
+        if name is None:
+            name = self.generate_npc_name(race)
         if nationality is None:
             nationality = self.generate_npc_nationality()
         if stats is None:
