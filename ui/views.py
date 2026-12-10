@@ -1,3 +1,5 @@
+from tkinter import filedialog
+
 import customtkinter as ctk
 
 import joust
@@ -32,6 +34,84 @@ def _confirm(master, text, on_yes):
     ctk.CTkButton(buttons, text="Yes", width=80, command=yes).pack(side="left", padx=6)
     ctk.CTkButton(buttons, text="No", width=80, command=window.destroy).pack(side="left", padx=6)
     window.after(100, lambda: (window.lift(), window.grab_set()))
+
+
+def export_results(master, record):
+    rows = presenter.export_rows(record)
+    if not rows:
+        _message(master, "Export results", "No matches have been played yet.")
+        return
+    path = filedialog.asksaveasfilename(
+        parent=master, title="Export results", defaultextension=".csv",
+        filetypes=[("CSV files", "*.csv"), ("All files", "*.*")],
+    )
+    if not path:
+        return
+    try:
+        presenter.write_results_csv(path, presenter.event_label(record), rows)
+    except OSError as error:
+        _message(master, "Export results", f"Could not save the file: {error}")
+        return
+    _message(master, "Export results", f"Saved {len(rows)} match(es) to {path}")
+
+
+class MatchEditDialog(ctk.CTkToplevel):
+    """Force a winner, change the finish or add a note; all are saved with the tournament."""
+
+    UNDECIDED = "Not decided"
+
+    def __init__(self, master, tournament, match, on_save):
+        super().__init__(master)
+        self.title("Edit match")
+        self.geometry("400x300")
+        self._tournament, self._match, self._on_save = tournament, match, on_save
+        # Same-name entrants still need distinct labels.
+        self._entrants = {match.a.name: match.a, match.b.name: match.b}
+        if match.a.name == match.b.name:
+            self._entrants = {f"{match.a.name} (top)": match.a, f"{match.b.name} (bottom)": match.b}
+        derived = presenter.finish_from_reason(match.result.reason) if match.result else "Other"
+        ctk.CTkLabel(self, text=f"{match.a.name} vs {match.b.name}").pack(pady=(12, 6))
+        form = ctk.CTkFrame(self, fg_color="transparent")
+        form.pack(padx=12)
+        ctk.CTkLabel(form, text="Winner").grid(row=0, column=0, sticky="w", pady=4)
+        choices = list(self._entrants) if match.winner else [self.UNDECIDED, *self._entrants]
+        self.winner = ctk.CTkOptionMenu(form, values=choices, width=200)
+        self.winner.set(self._label(match.winner) if match.winner else self.UNDECIDED)
+        self.winner.grid(row=0, column=1, padx=8, pady=4)
+        ctk.CTkLabel(form, text="Finish").grid(row=1, column=0, sticky="w", pady=4)
+        self.finish = ctk.CTkOptionMenu(form, values=list(presenter.FINISH_OPTIONS), width=200)
+        self.finish.set(match.finish or derived)
+        self.finish.grid(row=1, column=1, padx=8, pady=4)
+        ctk.CTkLabel(form, text="Notes").grid(row=2, column=0, sticky="w", pady=4)
+        self.notes = ctk.CTkEntry(form, width=200)
+        self.notes.insert(0, match.notes)
+        self.notes.grid(row=2, column=1, padx=8, pady=4)
+        self.error = ctk.CTkLabel(self, text="", text_color=ERROR, wraplength=360, justify="left")
+        self.error.pack(padx=12)
+        buttons = ctk.CTkFrame(self, fg_color="transparent")
+        buttons.pack(pady=8)
+        ctk.CTkButton(buttons, text="Cancel", width=80, command=self.destroy).pack(side="left", padx=6)
+        ctk.CTkButton(buttons, text="Save", width=80, command=self._save).pack(side="left", padx=6)
+        self.after(100, lambda: (self.lift(), self.grab_set()))
+
+    def _label(self, npc):
+        return next(label for label, n in self._entrants.items() if n is npc)
+
+    def _save(self):
+        match = self._match
+        picked = self._entrants.get(self.winner.get())
+        if picked is not None and picked is not match.winner:
+            try:
+                self._tournament.force_win(match, picked)
+            except (ValueError, RuntimeError) as error:
+                self.error.configure(text=str(error))
+                return
+        derived = presenter.finish_from_reason(match.result.reason) if match.result else "Other"
+        choice = self.finish.get()
+        match.finish = None if choice == derived else choice
+        match.notes = self.notes.get().strip()
+        self.destroy()
+        self._on_save()
 
 
 class NpcForm(ctk.CTkToplevel):
@@ -355,9 +435,15 @@ class TournamentView(ctk.CTkFrame):
         self.limit = ctk.CTkEntry(options, width=60)
         self.limit.insert(0, str(joust.LANCE_LIMIT))
         self.limit.grid(row=2, column=1, padx=8, pady=2, sticky="w")
+        ctk.CTkLabel(options, text="Event").grid(row=3, column=0, sticky="w")
+        self.event = ctk.CTkEntry(options, width=180)
+        self.event.grid(row=3, column=1, padx=8, pady=2, sticky="w")
+        ctk.CTkLabel(options, text="Host").grid(row=4, column=0, sticky="w")
+        self.host = ctk.CTkEntry(options, width=180)
+        self.host.grid(row=4, column=1, padx=8, pady=2, sticky="w")
         self.third = ctk.CTkCheckBox(options, text="Third-place match")
         self.third.select()
-        self.third.grid(row=3, column=0, columnspan=2, sticky="w", pady=4)
+        self.third.grid(row=5, column=0, columnspan=2, sticky="w", pady=4)
         self.setup_error = ctk.CTkLabel(new, text="", text_color=ERROR, anchor="w", wraplength=360, justify="left")
         self.setup_error.grid(row=4, column=0, sticky="ew", padx=10)
         ctk.CTkButton(new, text="Start tournament", command=self._start).grid(
@@ -404,6 +490,9 @@ class TournamentView(ctk.CTkFrame):
                 row, text="Delete", width=60, fg_color="firebrick", hover_color="#8b1a1a",
                 command=lambda r=record: self._delete_record(r),
             ).pack(side="right", padx=(4, 0))
+            ctk.CTkButton(
+                row, text="Export", width=60, command=lambda r=record: export_results(self, r)
+            ).pack(side="right", padx=(4, 0))
             if Tournament.is_resumable(record):
                 text = "Open" if record["status"] == "complete" else "Resume"
                 ctk.CTkButton(row, text=text, width=60, command=lambda r=record: self._open(r)).pack(side="right")
@@ -429,7 +518,10 @@ class TournamentView(ctk.CTkFrame):
         entrants = [npc for box, npc in self._entrant_boxes.values() if box.get()]
         entrants += [Npc(None, None, None) for _ in range(extra)]
         try:
-            tournament = Tournament(entrants, self.seeding.get(), bool(self.third.get()), limit)
+            tournament = Tournament(
+                entrants, self.seeding.get(), bool(self.third.get()), limit,
+                self.event.get().strip(), self.host.get().strip(),
+            )
         except ValueError as error:
             self.setup_error.configure(text=str(error))
             return
@@ -464,6 +556,9 @@ class TournamentView(ctk.CTkFrame):
         self.status = ctk.CTkLabel(header, text="", font=ctk.CTkFont(size=15, weight="bold"))
         self.status.pack(side="left")
         ctk.CTkButton(header, text="Close", width=70, command=self._close).pack(side="right")
+        ctk.CTkButton(
+            header, text="Export", width=70, command=lambda: export_results(self, self.tournament.to_dict())
+        ).pack(side="right", padx=6)
         self.round_button = ctk.CTkButton(header, text="Auto-play rest of round", command=self._auto_round)
         self.round_button.pack(side="right", padx=6)
         self.sim_button = ctk.CTkButton(header, text="Sim whole tournament", command=self._auto_all)
@@ -505,6 +600,9 @@ class TournamentView(ctk.CTkFrame):
     def _save(self):
         self.store.save_tournament(self.tournament)
 
+    def _edit(self, match):
+        MatchEditDialog(self, self.tournament, match, lambda: (self._save(), self._render()))
+
     def _render(self):
         t = self.tournament
         for child in self.bracket.winfo_children():
@@ -529,6 +627,10 @@ class TournamentView(ctk.CTkFrame):
                     ctk.CTkButton(
                         row, text="Log", width=50,
                         command=lambda m=match: show_text(self, "Match log", "\n".join(m.result.log)),
+                    ).pack(side="right", padx=2)
+                if not match.is_bye:
+                    ctk.CTkButton(
+                        row, text="Edit", width=50, command=lambda m=match: self._edit(m)
                     ).pack(side="right", padx=2)
 
         self.status.configure(text="Complete" if t.is_complete else f"{len(pending)} match(es) ready to play")

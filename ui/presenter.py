@@ -1,4 +1,5 @@
 """UI-independent logic behind the Tk views, kept free of tkinter so it can be unit tested."""
+import csv
 from collections import Counter
 from dataclasses import dataclass
 
@@ -204,7 +205,9 @@ def match_line(match) -> str:
         return line
     line += f"  ->  {match.winner.name}"
     if match.result:
-        line += f" ({match.result.reason}, {match.result.passes} passes)"
+        line += f" ({match.finish or match.result.reason}, {match.result.passes} passes)"
+    elif match.finish:
+        line += f" ({match.finish})"
     return line
 
 
@@ -315,3 +318,43 @@ def record_summary(record: dict) -> str:
         if record.get(key):
             lines.append(f"{label}: {record[key]}")
     return "\n".join(lines)
+
+
+FINISH_OPTIONS = ("Unhorsed", "Lance-break limit", "Forfeit", "Disqualification", "Other")
+EXPORT_HEADER = ("Event / Host", "Winner", "Loser", "Finish", "Notes")
+
+
+def finish_from_reason(reason: str | None) -> str:
+    if reason == "opponent unhorsed":
+        return "Unhorsed"
+    if reason and reason.startswith("reached ") and reason.endswith(" lances"):
+        return "Lance-break limit"
+    return "Other"
+
+
+def event_label(record: dict) -> str:
+    return " / ".join(part for part in (record.get("event"), record.get("host")) if part)
+
+
+def export_rows(record: dict) -> list[dict]:
+    """One row per played, non-bye match of a saved record (legacy records included)."""
+    matches = [m for round_data in record.get("rounds", []) for m in round_data]
+    if record.get("third_place_match"):
+        matches.append(record["third_place_match"])
+    rows = []
+    for m in matches:
+        if m["bye"] or not m.get("winner"):
+            continue
+        loser = m["b"] if m["winner"] == m["a"] else m["a"]
+        finish = m.get("finish") or finish_from_reason(m.get("reason"))
+        rows.append({"winner": m["winner"], "loser": loser, "finish": finish, "notes": m.get("notes", "")})
+    return rows
+
+
+def write_results_csv(path, event: str, rows: list[dict]):
+    # utf-8-sig so Excel reads accented names correctly.
+    with open(path, "w", newline="", encoding="utf-8-sig") as f:
+        writer = csv.writer(f)
+        writer.writerow(EXPORT_HEADER)
+        for row in rows:
+            writer.writerow([event, row["winner"], row["loser"], row["finish"], row["notes"]])

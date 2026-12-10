@@ -335,3 +335,46 @@ def test_legacy_record_is_not_resumable():
     assert not Tournament.is_resumable({"entrants": ["A", "B"], "rounds": []})
     with pytest.raises(ValueError):
         Tournament.from_dict({"entrants": ["A", "B"], "rounds": []})
+
+
+def test_event_and_host_survive_save_and_resume():
+    t = Tournament(make_field(4), "given", event="Ducal Joust", host="Duke")
+
+    restored = Tournament.from_dict(t.to_dict())
+
+    assert (restored.event, restored.host) == ("Ducal Joust", "Duke")
+
+
+def test_records_without_event_and_host_still_load():
+    record = Tournament(make_field(4), "given").to_dict()
+    del record["event"], record["host"]
+
+    restored = Tournament.from_dict(record)
+
+    assert (restored.event, restored.host) == ("", "")
+
+
+def test_match_finish_and_notes_survive_save_and_resume(monkeypatch):
+    scripted_wins(monkeypatch)
+    t = Tournament(make_field(4), "given")
+    t.run()
+    first = t.rounds[0][0]
+    first.finish, first.notes = "Forfeit", "Withdrew injured"
+
+    restored = Tournament.from_dict(t.to_dict())
+
+    assert (restored.rounds[0][0].finish, restored.rounds[0][0].notes) == ("Forfeit", "Withdrew injured")
+    assert (restored.rounds[0][1].finish, restored.rounds[0][1].notes) == (None, "")
+
+
+def test_records_without_finish_and_notes_still_load(monkeypatch):
+    scripted_wins(monkeypatch)
+    t = Tournament(make_field(4), "given")
+    t.run()
+    record = t.to_dict()
+    for m in record["rounds"][0]:
+        del m["finish"], m["notes"]
+
+    restored = Tournament.from_dict(record)
+
+    assert restored.rounds[0][0].finish is None

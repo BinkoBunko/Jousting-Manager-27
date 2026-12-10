@@ -16,6 +16,8 @@ class Match:
     b: Npc | None
     result: MatchResult | None = None
     winner: Npc | None = None
+    finish: str | None = None  # manual override of the finish derived from result.reason
+    notes: str = ""
 
     @property
     def is_bye(self) -> bool:
@@ -64,8 +66,13 @@ def build_bracket(seeded: list[Npc]) -> list[Match]:
 
 
 class Tournament:
-    def __init__(self, entrants, seeding: str = "random", third_place: bool = True, lance_limit: int = joust.LANCE_LIMIT):
+    def __init__(
+        self, entrants, seeding: str = "random", third_place: bool = True, lance_limit: int = joust.LANCE_LIMIT,
+        event: str = "", host: str = "",
+    ):
         self.seeded = seed_entrants(entrants, seeding)
+        self.event = event
+        self.host = host
         self.id = uuid.uuid4().hex
         self.created = datetime.now().isoformat(timespec="seconds")
         self.seeding = seeding
@@ -156,6 +163,39 @@ class Tournament:
         match.winner = match.result.winner
         self._advance()
 
+    def force_win(self, match: Match, winner: Npc) -> None:
+        """Decide a match by fiat, or flip a played winner while later matches that depend on it are unplayed."""
+        self._require_idle()
+        if match.is_bye or not any(winner is n for n in (match.a, match.b)):
+            raise ValueError("The winner must be one of the match's two entrants")
+        if match.winner is winner:
+            return
+        if match.winner is None:
+            self._require_pending(match)
+            match.winner, match.result = winner, None
+            self._advance()
+            return
+
+        loser = match.b if winner is match.a else match.a
+        updates = []  # (match, slot, npc) applied only once every check passes
+        for r, matches in enumerate(self.rounds):
+            for i, m in enumerate(matches):
+                if m is not match:
+                    continue
+                if r + 1 < len(self.rounds):
+                    nxt = self.rounds[r + 1][i // 2]
+                    if nxt.winner is not None:
+                        raise ValueError("The next round's match has already been played")
+                    updates.append((nxt, "a" if i % 2 == 0 else "b", winner))
+                third = self.third_place_match
+                if third is not None and r == len(self.rounds) - 2:
+                    if third.winner is not None:
+                        raise ValueError("The third-place match has already been played")
+                    updates.append((third, "a" if i == 0 else "b", loser))
+        for target, slot, npc in updates:
+            setattr(target, slot, npc)
+        match.winner, match.result = winner, None
+
     def start_session(self, match: Match) -> joust.MatchSession:
         """Begin playing one match roll by roll; call finish_session() once it has a result."""
         self._require_idle()
@@ -234,6 +274,8 @@ class Tournament:
                 "reason": m.result.reason if m.result else None,
                 "passes": m.result.passes if m.result else None,
                 "log": m.result.log if m.result else None,
+                "finish": m.finish,
+                "notes": m.notes,
             }
 
         def jouster_state(npc):
@@ -258,6 +300,8 @@ class Tournament:
         return {
             "id": self.id,
             "created": self.created,
+            "event": self.event,
+            "host": self.host,
             "status": "complete" if self.is_complete else "in progress",
             "seeding": self.seeding,
             "lance_limit": self.lance_limit,
@@ -291,9 +335,13 @@ class Tournament:
         tournament = cls(seeded, "given", record["third_place_enabled"], record["lance_limit"])
         tournament.id = record["id"]
         tournament.created = record["created"]
+        tournament.event = record.get("event", "")
+        tournament.host = record.get("host", "")
         tournament.seeding = record["seeding"]
 
         def restore(match, data):
+            match.finish = data.get("finish")
+            match.notes = data.get("notes", "")
             if data["winner_id"] is None:
                 return
             match.winner = npcs[data["winner_id"]]
