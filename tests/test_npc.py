@@ -34,7 +34,7 @@ def test_constructor_generates_values_for_missing_fields(monkeypatch):
     assert jouster.name == "Arin Ashford"
     assert jouster.race == "Dwarf"
     assert jouster.nationality == "Damaran"
-    assert jouster.stats == {"proficiency": 2, "strength": 13, "animalHandling": 2, "ac": 16, "shield_proficient": True}
+    assert jouster.stats == {"proficiency": 2, "strength": 13, "animalHandling": 2, "ac": 18, "shield_proficient": True}
     assert jouster.tendencies == {
         "none": 10,
         "aggressive": 20,

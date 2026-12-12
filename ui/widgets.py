@@ -27,10 +27,10 @@ def show_text(master, title, text):
 class BracketCanvas(ctk.CTkFrame):
     """Single-elimination bracket drawn left to right; clicking a match box calls `on_click(cell)`."""
 
-    CELL_W, CELL_H = 200, 54
+    CELL_W, CELL_H = 290, 54
     GAP_X, UNIT = 52, 72
     PAD, HEADER = 20, 30
-    MAX_CHARS = 24
+    MAX_CHARS = 18
 
     PALETTES = {
         "Dark": dict(bg="#2b2b2b", box="#333333", line="#6b6b6b", text="#e6e6e6", dim="#8a8a8a", win="#4d4215"),
@@ -123,7 +123,7 @@ class BracketCanvas(ctk.CTkFrame):
         outline, width = (HIGHLIGHT, 2) if cell.playable else (colors["line"], 1)
         canvas.create_rectangle(x, y, x + w, y + h, fill=colors["box"], outline=outline, width=width, tags=tag)
         canvas.create_line(x, y + h / 2, x + w, y + h / 2, fill=colors["line"], tags=tag)
-        for row, (name, side) in enumerate(((cell.a, "a"), (cell.b, "b"))):
+        for row, (name, side, price) in enumerate(((cell.a, "a", cell.odds_a), (cell.b, "b", cell.odds_b))):
             top = y + row * h / 2
             won = cell.winner == side
             pending_slot = name in ("TBD", "BYE")
@@ -137,6 +137,11 @@ class BracketCanvas(ctk.CTkFrame):
                 x + 8, top + h / 4, text=self._short(name), anchor="w", fill=fill,
                 font=self.bold if won else self.font, tags=tag,
             )
+            if price:
+                canvas.create_text(
+                    x + w - 8, top + h / 4, text=price, anchor="e",
+                    fill=colors["text"] if won else colors["dim"], font=self.bold if won else self.font, tags=tag,
+                )
         if clickable:
             canvas.tag_bind(tag, "<Button-1>", lambda _e, c=cell: self._on_click(c))
             canvas.tag_bind(tag, "<Enter>", lambda _e: canvas.configure(cursor="hand2"))

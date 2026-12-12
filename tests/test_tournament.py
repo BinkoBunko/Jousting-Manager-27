@@ -150,6 +150,7 @@ def test_injuries_persist_across_rounds(monkeypatch):
         return MatchResult(npc_a, npc_b, "scripted", 1, [])
 
     monkeypatch.setattr(joust, "run_match", fake)
+    monkeypatch.setattr(tournament.odds, "win_probability", lambda *args, **kwargs: 0.5)  # odds simulate via run_match
     t.play_round()  # N1 (injured) wins and reaches the final
     t.play_round()
 

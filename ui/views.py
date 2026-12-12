@@ -608,6 +608,8 @@ class TournamentView(ctk.CTkFrame):
         for child in self.bracket.winfo_children():
             child.destroy()
         pending = t.pending_matches()
+        if [t.ensure_odds(m) for m in pending if not m.is_bye].count(True):
+            self._save()
         for title, matches in presenter.bracket_sections(t):
             ctk.CTkLabel(self.bracket, text=title, font=ctk.CTkFont(weight="bold"), anchor="w").pack(
                 fill="x", pady=(8, 2)
@@ -615,7 +617,7 @@ class TournamentView(ctk.CTkFrame):
             for match in matches:
                 row = ctk.CTkFrame(self.bracket, fg_color="transparent")
                 row.pack(fill="x")
-                ctk.CTkLabel(row, text=presenter.match_line(match), anchor="w").pack(side="left")
+                self._match_labels(row, match)
                 if any(match is m for m in pending) and not match.is_bye:
                     ctk.CTkButton(row, text="Auto", width=60, command=lambda m=match: self._auto(m)).pack(
                         side="right", padx=2
@@ -642,6 +644,25 @@ class TournamentView(ctk.CTkFrame):
         self.results.delete("1.0", "end")
         self.results.insert("1.0", presenter.results_text(t) or "Results appear once the final is played.")
         self.results.configure(state="disabled")
+
+    def _match_labels(self, row, match):
+        if match.is_bye:
+            ctk.CTkLabel(row, text=presenter.match_line(match), anchor="w").pack(side="left")
+            return
+        parts = presenter.match_row(match)
+        bold = ctk.CTkFont(weight="bold")
+
+        def label(text, won=False):
+            if text:
+                ctk.CTkLabel(row, text=text, font=bold if won else None).pack(side="left", padx=(0, 4))
+
+        label(parts.a, parts.winner == "a")
+        label(f"[{parts.odds_a}]" if parts.odds_a else "", parts.winner == "a")
+        label("vs")
+        label(parts.b, parts.winner == "b")
+        label(f"[{parts.odds_b}]" if parts.odds_b else "", parts.winner == "b")
+        if parts.detail:
+            label(parts.detail)
 
     def _on_bracket_click(self, cell):
         match = cell.match

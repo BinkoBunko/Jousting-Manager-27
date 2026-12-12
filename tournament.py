@@ -4,6 +4,7 @@ from dataclasses import dataclass
 from datetime import datetime
 
 import joust
+import odds
 from joust import Jouster, MatchResult
 from npc import Npc
 
@@ -18,6 +19,7 @@ class Match:
     winner: Npc | None = None
     finish: str | None = None  # manual override of the finish derived from result.reason
     notes: str = ""
+    odds_p_a: float | None = None  # noisy win chance for a, rolled once so the line stays fixed
 
     @property
     def is_bye(self) -> bool:
@@ -157,11 +159,19 @@ class Tournament:
         """Auto-simulate one match."""
         self._require_idle()
         self._require_pending(match)
+        self.ensure_odds(match)
         match.result = joust.run_match(
             match.a, match.b, self.lance_limit, self.jouster(match.a), self.jouster(match.b)
         )
         match.winner = match.result.winner
         self._advance()
+
+    def ensure_odds(self, match: Match) -> bool:
+        """Roll the match's odds if it has two entrants and none yet. Returns True if newly rolled."""
+        if match.is_bye or match.a is None or match.odds_p_a is not None:
+            return False
+        match.odds_p_a = odds.win_probability(match.a, match.b, self.lance_limit)
+        return True
 
     def force_win(self, match: Match, winner: Npc) -> None:
         """Decide a match by fiat, or flip a played winner while later matches that depend on it are unplayed."""
@@ -194,12 +204,14 @@ class Tournament:
                     updates.append((third, "a" if i == 0 else "b", loser))
         for target, slot, npc in updates:
             setattr(target, slot, npc)
+            target.odds_p_a = None
         match.winner, match.result = winner, None
 
     def start_session(self, match: Match) -> joust.MatchSession:
         """Begin playing one match roll by roll; call finish_session() once it has a result."""
         self._require_idle()
         self._require_pending(match)
+        self.ensure_odds(match)
         jousters = (self.jouster(match.a), self.jouster(match.b))
         self._pre_match = {j.npc.id: (set(j.eyes), list(j.scars)) for j in jousters}
         self.session = joust.MatchSession(match.a, match.b, self.lance_limit, *jousters)
@@ -276,6 +288,7 @@ class Tournament:
                 "log": m.result.log if m.result else None,
                 "finish": m.finish,
                 "notes": m.notes,
+                "odds_p_a": m.odds_p_a,
             }
 
         def jouster_state(npc):
@@ -342,6 +355,7 @@ class Tournament:
         def restore(match, data):
             match.finish = data.get("finish")
             match.notes = data.get("notes", "")
+            match.odds_p_a = data.get("odds_p_a")
             if data["winner_id"] is None:
                 return
             match.winner = npcs[data["winner_id"]]

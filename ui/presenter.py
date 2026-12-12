@@ -5,6 +5,7 @@ from dataclasses import dataclass
 
 import db
 import joust
+import odds
 from npc import TENDENCY_ORDER, Npc, tendency_ranges
 
 MANEUVER_LABELS = {
@@ -197,18 +198,45 @@ def npc_from_form(values: dict, existing: Npc | None = None) -> Npc:
     )
 
 
+def match_odds(match) -> tuple[str, str] | None:
+    """Price text for each side of a match that has odds, else None."""
+    if match is None or match.odds_p_a is None or match.is_bye:
+        return None
+    return tuple(odds.format_price(price) for price in odds.decimal_prices(match.odds_p_a))
+
+
+@dataclass
+class MatchRow:
+    """A list-tab row split into parts so the winner's name and price can be bolded."""
+
+    a: str
+    b: str
+    odds_a: str
+    odds_b: str
+    winner: str | None  # "a", "b" or None while undecided
+    detail: str  # text after the winner, e.g. "(opponent unhorsed, 2 passes)"
+
+
+def match_row(match) -> MatchRow:
+    prices = match_odds(match) or ("", "")
+    winner = None if match.winner is None else ("a" if match.winner is match.a else "b")
+    detail = ""
+    if match.result:
+        detail = f"({match.finish or match.result.reason}, {match.result.passes} passes)"
+    elif match.finish:
+        detail = f"({match.finish})"
+    return MatchRow(match.a.name, match.b.name, *prices, winner, detail)
+
+
 def match_line(match) -> str:
     if match.is_bye:
         return f"{(match.a or match.b).name}: bye"
-    line = f"{match.a.name} vs {match.b.name}"
-    if match.winner is None:
+    row = match_row(match)
+    line = f"{row.a}{f' [{row.odds_a}]' if row.odds_a else ''} vs {row.b}{f' [{row.odds_b}]' if row.odds_b else ''}"
+    if row.winner is None:
         return line
     line += f"  ->  {match.winner.name}"
-    if match.result:
-        line += f" ({match.finish or match.result.reason}, {match.result.passes} passes)"
-    elif match.finish:
-        line += f" ({match.finish})"
-    return line
+    return f"{line} {row.detail}" if row.detail else line
 
 
 def bracket_sections(tournament) -> list[tuple[str, list]]:
@@ -229,6 +257,8 @@ class BracketCell:
     winner: str | None  # "a", "b" or None while undecided
     playable: bool
     match: object | None  # the real Match once it exists
+    odds_a: str = ""
+    odds_b: str = ""
 
 
 def bracket_layout(tournament) -> tuple[list[list[BracketCell]], BracketCell | None]:
@@ -256,9 +286,11 @@ def bracket_layout(tournament) -> tuple[list[list[BracketCell]], BracketCell | N
             winner = match.winner if match else None
             pairs[r].append((a, b, winner))
             missing = "BYE" if r == 0 else "TBD"
+            prices = match_odds(match)
             rounds[r].append(BracketCell(
                 r, i, a.name if a else missing, b.name if b else missing, side(winner, a, b),
                 bool(match) and any(match is m for m in pending) and not match.is_bye, match,
+                *(prices or ("", "")),
             ))
 
     third = None
@@ -273,9 +305,11 @@ def bracket_layout(tournament) -> tuple[list[list[BracketCell]], BracketCell | N
                 for x, y, w in pairs[-2]
             )
             winner = None
+        prices = match_odds(match)
         third = BracketCell(
             t.total_rounds, 0, a.name if a else "TBD", b.name if b else "TBD", side(winner, a, b),
             bool(match) and any(match is m for m in pending), match,
+            *(prices or ("", "")),
         )
     return rounds, third
 
