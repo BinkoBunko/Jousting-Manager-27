@@ -1,3 +1,5 @@
+import queue
+import threading
 from tkinter import filedialog
 
 import customtkinter as ctk
@@ -392,6 +394,8 @@ class TournamentView(ctk.CTkFrame):
         self.columnconfigure(0, weight=1)
         self.rowconfigure(0, weight=1)
         self._entrant_boxes = {}
+        self._busy = False
+        self._stale = set()
         self._build_setup()
         self._build_active()
         self.player = MatchPlayer(
@@ -526,8 +530,8 @@ class TournamentView(ctk.CTkFrame):
             self.setup_error.configure(text=str(error))
             return
         self.setup_error.configure(text="")
+        self.store.save_tournament(tournament)  # before _show: its worker thread must not race to_dict
         self._show(tournament)
-        self._save()
 
     def _open(self, record):
         try:
@@ -556,14 +560,12 @@ class TournamentView(ctk.CTkFrame):
         self.status = ctk.CTkLabel(header, text="", font=ctk.CTkFont(size=15, weight="bold"))
         self.status.pack(side="left")
         ctk.CTkButton(header, text="Close", width=70, command=self._close).pack(side="right")
-        ctk.CTkButton(
-            header, text="Export", width=70, command=lambda: export_results(self, self.tournament.to_dict())
-        ).pack(side="right", padx=6)
+        ctk.CTkButton(header, text="Export", width=70, command=self._export).pack(side="right", padx=6)
         self.round_button = ctk.CTkButton(header, text="Auto-play rest of round", command=self._auto_round)
         self.round_button.pack(side="right", padx=6)
         self.sim_button = ctk.CTkButton(header, text="Sim whole tournament", command=self._auto_all)
         self.sim_button.pack(side="right")
-        self.view_tabs = ctk.CTkTabview(self.active)
+        self.view_tabs = ctk.CTkTabview(self.active, command=self._render_tab)
         self.view_tabs.grid(row=1, column=0, sticky="nsew", pady=6)
         bracket_tab = self.view_tabs.add("List")
         bracket_tab.columnconfigure(0, weight=1)
@@ -589,9 +591,11 @@ class TournamentView(ctk.CTkFrame):
         if tournament.session is not None:
             self._show_player()
         else:
-            self._render()
+            self._run_task(lambda: None)
 
     def _close(self):
+        if self._busy:
+            return
         self.tournament = None
         self.active.grid_remove()
         self.setup.grid()
@@ -600,16 +604,72 @@ class TournamentView(ctk.CTkFrame):
     def _save(self):
         self.store.save_tournament(self.tournament)
 
+    def _export(self):
+        if not self._busy:
+            export_results(self, self.tournament.to_dict())
+
     def _edit(self, match):
-        MatchEditDialog(self, self.tournament, match, lambda: (self._save(), self._render()))
+        if not self._busy:
+            MatchEditDialog(self, self.tournament, match, lambda: self._run_task(lambda: None))
+
+    def _run_task(self, work):
+        """Run `work` and the odds pricing off the UI thread, then save and re-render."""
+        if self._busy:
+            return
+        self._busy = True
+        self.status.configure(text="Working...")
+        self.round_button.configure(state="disabled")
+        self.sim_button.configure(state="disabled")
+        done = queue.Queue()
+
+        def worker():
+            try:
+                work()
+                self.tournament.ensure_pending_odds()
+                done.put(None)
+            except Exception as error:
+                done.put(error)
+
+        threading.Thread(target=worker, daemon=True).start()
+        self._poll(done)
+
+    def _poll(self, done):
+        try:
+            error = done.get_nowait()
+        except queue.Empty:
+            self.after(50, lambda: self._poll(done))
+            return
+        self._busy = False
+        self._save()
+        self._render()
+        if error is not None:
+            _message(self, "Tournament", f"Something went wrong: {error}")
 
     def _render(self):
+        t = self.tournament
+        pending = t.pending_matches()
+        self.status.configure(text="Complete" if t.is_complete else f"{len(pending)} match(es) ready to play")
+        state = "disabled" if t.is_complete else "normal"
+        self.round_button.configure(state=state)
+        self.sim_button.configure(state=state)
+        self._stale = {"List", "Bracket", "Results"}
+        self._render_tab()
+
+    def _render_tab(self):
+        # Only the visible tab is rebuilt; the others wait until selected.
+        if self.tournament is None or self._busy:
+            return
+        tab = self.view_tabs.get()
+        if tab not in self._stale:
+            return
+        self._stale.discard(tab)
+        {"List": self._render_list, "Bracket": self._render_bracket, "Results": self._render_results}[tab]()
+
+    def _render_list(self):
         t = self.tournament
         for child in self.bracket.winfo_children():
             child.destroy()
         pending = t.pending_matches()
-        if [t.ensure_odds(m) for m in pending if not m.is_bye].count(True):
-            self._save()
         for title, matches in presenter.bracket_sections(t):
             ctk.CTkLabel(self.bracket, text=title, font=ctk.CTkFont(weight="bold"), anchor="w").pack(
                 fill="x", pady=(8, 2)
@@ -635,11 +695,11 @@ class TournamentView(ctk.CTkFrame):
                         row, text="Edit", width=50, command=lambda m=match: self._edit(m)
                     ).pack(side="right", padx=2)
 
-        self.status.configure(text="Complete" if t.is_complete else f"{len(pending)} match(es) ready to play")
-        state = "disabled" if t.is_complete else "normal"
-        self.round_button.configure(state=state)
-        self.sim_button.configure(state=state)
-        self.diagram.draw(t)
+    def _render_bracket(self):
+        self.diagram.draw(self.tournament)
+
+    def _render_results(self):
+        t = self.tournament
         self.results.configure(state="normal")
         self.results.delete("1.0", "end")
         self.results.insert("1.0", presenter.results_text(t) or "Results appear once the final is played.")
@@ -688,21 +748,17 @@ class TournamentView(ctk.CTkFrame):
         window.after(100, lambda: (window.lift(), window.grab_set()))
 
     def _auto(self, match):
-        self.tournament.play_match(match)
-        self._save()
-        self._render()
+        self._run_task(lambda: self.tournament.play_match(match))
 
     def _auto_round(self):
-        self.tournament.play_round()
-        self._save()
-        self._render()
+        self._run_task(self.tournament.play_round)
 
     def _auto_all(self):
-        self.tournament.run()
-        self._save()
-        self._render()
+        self._run_task(self.tournament.run)
 
     def _step(self, match):
+        if self._busy:
+            return
         self.tournament.start_session(match)
         self._save()
         self._show_player()
@@ -715,7 +771,7 @@ class TournamentView(ctk.CTkFrame):
     def _leave_player(self):
         self.player.grid_remove()
         self.active.grid()
-        self._render()
+        self._run_task(lambda: None)
 
     def _finish_stepped(self):
         self.tournament.finish_session()

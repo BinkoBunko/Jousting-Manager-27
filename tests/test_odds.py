@@ -55,6 +55,15 @@ def test_ensure_odds_rolls_once_and_skips_byes():
     assert real.odds_p_a == first
 
 
+def test_ensure_pending_odds_prices_every_pending_match_once():
+    tournament = Tournament([make_npc(n) for n in "ABCDE"], "given")
+
+    assert tournament.ensure_pending_odds() is True
+    real = [m for m in tournament.pending_matches() if not m.is_bye]
+    assert real and all(m.odds_p_a is not None for m in real)
+    assert tournament.ensure_pending_odds() is False
+
+
 def test_odds_survive_save_and_reload():
     tournament = Tournament([make_npc(n) for n in "ABCD"], "given")
     match = tournament.rounds[0][0]

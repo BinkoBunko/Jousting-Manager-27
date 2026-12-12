@@ -173,6 +173,10 @@ class Tournament:
         match.odds_p_a = odds.win_probability(match.a, match.b, self.lance_limit)
         return True
 
+    def ensure_pending_odds(self) -> bool:
+        """Roll odds for every pending match that lacks them. Returns True if any were newly rolled."""
+        return [self.ensure_odds(m) for m in self.pending_matches()].count(True) > 0
+
     def force_win(self, match: Match, winner: Npc) -> None:
         """Decide a match by fiat, or flip a played winner while later matches that depend on it are unplayed."""
         self._require_idle()
