@@ -39,12 +39,13 @@ class RollRequest:
     """A die roll the match is waiting on; the caller supplies the raw die result."""
 
     actor: str
-    kind: str  # maneuver, attack, damage, injury or brace
+    kind: str  # maneuver, maneuver_choice, attack, damage, injury or brace
     sides: int
     prompt: str
     modifier: int = 0
     target: int | None = None  # AC for attacks, DC for braces
     npc: Npc | None = None
+    manual: bool = False  # a player enters this die; never auto-rolled by the UI
 
     @property
     def expression(self):
@@ -66,6 +67,12 @@ def drive(steps, roller=auto_roll):
 
 
 def choose_maneuver_steps(npc):
+    if npc.pc:
+        # The roll is the 1-based index into MANEUVERS, so replays work like any other die.
+        roll = yield RollRequest(
+            npc.name, "maneuver_choice", len(MANEUVERS), f"{npc.name}: choose maneuver", npc=npc, manual=True
+        )
+        return list(MANEUVERS)[roll - 1]
     roll = yield RollRequest(npc.name, "maneuver", 100, f"{npc.name}: roll maneuver", npc=npc)
     return maneuver_from_roll(npc.tendencies, roll)
 
@@ -119,7 +126,7 @@ def lance_strike_steps(attacker, attack_maneuver, defender, defend_maneuver, log
     roll = yield RollRequest(
         attacker.name, "attack", 20,
         f"{attacker.name} ({attack_maneuver}) attacks {defender.name} ({defend_maneuver})",
-        attack_bonus, target,
+        attack_bonus, target, manual=attacker.npc.pc,
     )
     attack = roll + attack_bonus
     if attack < target:
@@ -128,17 +135,17 @@ def lance_strike_steps(attacker, attack_maneuver, defender, defend_maneuver, log
 
     attacker.hits += 1
     damage_bonus = strength_modifier(attacker.npc)
-    roll = yield RollRequest(attacker.name, "damage", 12, f"{attacker.name} hit: roll damage", damage_bonus)
+    roll = yield RollRequest(attacker.name, "damage", 12, f"{attacker.name} hit: roll damage", damage_bonus, manual=attacker.npc.pc)
     damage = max(0, roll + damage_bonus)
     log.append(f"  {attacker.name} hits ({attack} vs AC {target}) for {damage}; lance broken")
 
     if defend_maneuver == "eyesFixed":
-        roll = yield RollRequest(defender.name, "injury", 20, f"{defender.name} (Eyes Fixed): roll injury")
+        roll = yield RollRequest(defender.name, "injury", 20, f"{defender.name} (Eyes Fixed): roll injury", manual=defender.npc.pc)
         outcome = apply_eyes_fixed_injury(defender, roll)
         log.append(f"  {defender.name} (Eyes Fixed) injury: {outcome}")
 
     brace_bonus = strength_modifier(defender.npc) + defender.npc.stats["animalHandling"] + MANEUVERS[defend_maneuver][2]
-    roll = yield RollRequest(defender.name, "brace", 20, f"{defender.name}: roll brace", brace_bonus, damage)
+    roll = yield RollRequest(defender.name, "brace", 20, f"{defender.name}: roll brace", brace_bonus, damage, manual=defender.npc.pc)
     brace = roll + brace_bonus
     if brace >= damage:
         log.append(f"  {defender.name} braces ({brace} vs DC {damage}): stays mounted")
@@ -221,6 +228,10 @@ class MatchSession:
         self._steps = self._play()
         self.request = next(self._steps)
 
+    @property
+    def has_pc(self):
+        return self.a.npc.pc or self.b.npc.pc
+
     def _play(self):
         while True:
             self.passes += 1
@@ -245,6 +256,13 @@ class MatchSession:
 
     def auto(self):
         self.submit(auto_roll(self.request))
+
+    def auto_until_manual(self, cap=5000):
+        """Auto-roll every non-PC die, stopping at the first die a player must enter or at the result."""
+        for _ in range(cap):
+            if self.result is not None or self.request.manual:
+                return
+            self.auto()
 
 
 if __name__ == "__main__":

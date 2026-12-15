@@ -57,7 +57,7 @@ class Npc:
         bounds = [0] + cuts + [100]
         return {name: bounds[i + 1] - bounds[i] for i, name in enumerate(names)}
 
-    def __init__(self, name: str|None, race: str|None, nationality: str|None, stats: dict|None = None, tendencies: dict|None = None, id: str|None = None):
+    def __init__(self, name: str|None, race: str|None, nationality: str|None, stats: dict|None = None, tendencies: dict|None = None, id: str|None = None, pc: bool = False):
         if race is None:
             race = self.generate_npc_race()
         if name is None:
@@ -67,9 +67,10 @@ class Npc:
         if stats is None:
             stats = self.generate_npc_stats()
         if tendencies is None:
-            tendencies = self.generate_npc_tendencies()
+            # Players choose their own maneuvers, so a PC has no tendency table.
+            tendencies = {} if pc else self.generate_npc_tendencies()
 
-
+        self.pc = pc
         self.id = id or uuid.uuid4().hex
         self.name = name
         self.race = race
@@ -85,13 +86,14 @@ class Npc:
             "nationality": self.nationality,
             "stats": self.stats,
             "tendencies": self.tendencies,
+            "pc": self.pc,
         }
 
     @classmethod
     def from_dict(cls, record: dict) -> "Npc":
         # Older records lack proficiency and shield_proficient.
         stats = {"proficiency": DEFAULT_PROFICIENCY, "shield_proficient": False, **record["stats"]}
-        return cls(record["name"], record["race"], record["nationality"], stats, dict(record["tendencies"]), record.get("id"))
+        return cls(record["name"], record["race"], record["nationality"], stats, dict(record["tendencies"]), record.get("id"), record.get("pc", False))
 
     def __str__(self) -> str:
         return (

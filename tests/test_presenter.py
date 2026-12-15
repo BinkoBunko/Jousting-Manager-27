@@ -191,3 +191,22 @@ def test_export_rows_use_stored_finish_and_notes():
 
     assert (rows[0]["finish"], rows[0]["notes"]) == ("Forfeit", "Yielded")
     assert (rows[1]["finish"], rows[1]["notes"]) == ("Unhorsed", "")
+
+
+def test_pc_form_skips_tendency_total_and_round_trips():
+    values = presenter.form_values(Npc(None, None, None))
+    values.update({"pc": True, "none": "0"})
+
+    pc = presenter.npc_from_form(values)
+
+    assert pc.pc and pc.tendencies == {}
+    assert presenter.form_values(pc)["pc"] is True
+
+
+def test_pc_maneuver_choice_preview_and_label():
+    pc = Npc("Pip", "Human", "Damaran", pc=True)
+    request = joust.MatchSession(pc, Npc(None, None, None)).request
+
+    assert presenter.roll_preview(request, 2).startswith("Aggressive")
+    assert presenter.display_name(pc) == "Pip (PC)"
+    assert "Pip (PC)" in presenter.npc_labels([pc])

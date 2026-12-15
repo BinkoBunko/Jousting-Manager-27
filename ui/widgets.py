@@ -168,7 +168,7 @@ class TendencyTable(ctk.CTkFrame):
         self.grid_frame.grid(row=2, column=0, sticky="ew", padx=6, pady=4)
         self.grid_frame.columnconfigure(3, weight=1)
 
-        lookup = ctk.CTkFrame(self, fg_color="transparent")
+        self.lookup = lookup = ctk.CTkFrame(self, fg_color="transparent")
         lookup.grid(row=3, column=0, sticky="ew", padx=10, pady=(0, 8))
         ctk.CTkLabel(lookup, text="Rolled d100:").pack(side="left")
         self.lookup_entry = ctk.CTkEntry(lookup, width=60)
@@ -186,16 +186,29 @@ class TendencyTable(ctk.CTkFrame):
         for child in self.grid_frame.winfo_children():
             child.destroy()
         self._rows = []
-        self.title.configure(text=npc.name if npc else "No NPC selected")
+        self.title.configure(text=presenter.display_name(npc) if npc else "No NPC selected")
         self.summary.configure(text=presenter.npc_summary(npc) if npc else "")
         if npc is None:
             return
 
-        for column, header in enumerate(self.HEADERS):
+        # A PC picks maneuvers, so there is no d100 table to look up.
+        if npc.pc:
+            self.lookup.grid_remove()
+            headers = ("Maneuver", "", "", "Effects")
+            rows = [
+                (presenter.MANEUVER_LABELS[name], "", "", presenter.maneuver_effects(name))
+                for name in joust.MANEUVERS
+            ]
+        else:
+            self.lookup.grid()
+            headers = self.HEADERS
+            rows = presenter.tendency_rows(npc)
+
+        for column, header in enumerate(headers):
             ctk.CTkLabel(self.grid_frame, text=header, anchor="w", font=ctk.CTkFont(weight="bold")).grid(
                 row=0, column=column, sticky="w", padx=6
             )
-        for row, values in enumerate(presenter.tendency_rows(npc), start=1):
+        for row, values in enumerate(rows, start=1):
             labels = []
             for column, value in enumerate(values):
                 label = ctk.CTkLabel(self.grid_frame, text=value, anchor="w")
@@ -258,9 +271,12 @@ class MatchPlayer(ctk.CTkFrame):
         self.entry.grid(row=2, column=0, sticky="w", padx=10, pady=8)
         self.entry.bind("<Return>", lambda _event: self._submit())
         self.entry.bind("<KeyRelease>", lambda _event: self._preview())
-        ctk.CTkButton(self.roll_frame, text="Enter roll", width=90, command=self._submit).grid(row=2, column=1, padx=4)
-        ctk.CTkButton(self.roll_frame, text="Auto-roll", width=90, command=self._auto).grid(row=2, column=2, padx=4)
-        ctk.CTkButton(self.roll_frame, text="Auto-roll rest", width=110, command=self._auto_rest).grid(row=2, column=3, padx=4)
+        self.enter_button = ctk.CTkButton(self.roll_frame, text="Enter roll", width=90, command=self._submit)
+        self.enter_button.grid(row=2, column=1, padx=4)
+        self.auto_button = ctk.CTkButton(self.roll_frame, text="Auto-roll", width=90, command=self._auto)
+        self.auto_button.grid(row=2, column=2, padx=4)
+        self.rest_button = ctk.CTkButton(self.roll_frame, text="Auto-roll rest", width=110, command=self._auto_rest)
+        self.rest_button.grid(row=2, column=3, padx=4)
         if on_cancel:
             ctk.CTkButton(
                 self.roll_frame, text="Abandon match", width=110, fg_color="firebrick", hover_color="#8b1a1a",
@@ -269,6 +285,15 @@ class MatchPlayer(ctk.CTkFrame):
         self.preview = ctk.CTkLabel(self.roll_frame, text="", anchor="w")
         self.preview.grid(row=3, column=0, columnspan=5, sticky="ew", padx=10, pady=(0, 8))
         self._default_color = self.preview.cget("text_color")
+
+        self.choice_frame = ctk.CTkFrame(self.roll_frame, fg_color="transparent")
+        self.choice_frame.grid(row=4, column=0, columnspan=5, sticky="ew", padx=10, pady=(0, 8))
+        for index, name in enumerate(joust.MANEUVERS):
+            ctk.CTkButton(
+                self.choice_frame, text=presenter.MANEUVER_LABELS[name], width=110,
+                command=lambda i=index + 1: self._submit_value(i),
+            ).grid(row=index // 3, column=index % 3, padx=4, pady=3)
+        self.choice_frame.grid_remove()
 
         self.result_frame = ctk.CTkFrame(self)
         self.result_frame.grid(row=3, column=0, sticky="ew", pady=6)
@@ -285,6 +310,10 @@ class MatchPlayer(ctk.CTkFrame):
         self.session = session
         self.table_a.set_npc(session.a.npc)
         self.table_b.set_npc(session.b.npc)
+        if session.has_pc:
+            session.auto_until_manual()
+            if self._on_roll:
+                self._on_roll()
         self.refresh()
 
     def refresh(self):
@@ -304,7 +333,17 @@ class MatchPlayer(ctk.CTkFrame):
             self.roll_frame.grid()
             request = session.request
             self.prompt.configure(text=request.prompt)
+            choosing = request.kind == "maneuver_choice"
+            for widget in (self.entry, self.enter_button):
+                widget.grid_remove() if choosing else widget.grid()
+            self.choice_frame.grid() if choosing else self.choice_frame.grid_remove()
+            self.auto_button.configure(state="disabled" if request.manual else "normal")
+            self.rest_button.configure(text="Auto-roll NPC dice" if session.has_pc else "Auto-roll rest")
             formula = presenter.request_formula(request)
+            if choosing:
+                formula += "\n" + "\n".join(
+                    f"{presenter.MANEUVER_LABELS[n]}: {presenter.maneuver_effects(n)}" for n in joust.MANEUVERS
+                )
             if request.kind == "injury":
                 formula += f"\n{presenter.INJURY_TABLE}"
             self.formula.configure(text=formula)
@@ -345,19 +384,23 @@ class MatchPlayer(ctk.CTkFrame):
         except ValueError as error:
             self.preview.configure(text=str(error), text_color=ERROR)
             return
+        self._submit_value(value)
+
+    def _submit_value(self, value):
+        if self.session.result is not None:
+            return
         self.session.submit(value)
+        if self.session.has_pc:
+            self.session.auto_until_manual()
         self._after_roll()
 
     def _auto(self):
-        if self.session.result is None:
+        if self.session.result is None and not self.session.request.manual:
             self.session.auto()
             self._after_roll()
 
     def _auto_rest(self):
-        for _ in range(AUTO_ROLL_CAP):
-            if self.session.result is not None:
-                break
-            self.session.auto()
+        self.session.auto_until_manual(AUTO_ROLL_CAP)
         self._after_roll()
 
     def _finish(self):

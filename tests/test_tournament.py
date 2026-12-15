@@ -379,3 +379,55 @@ def test_records_without_finish_and_notes_still_load(monkeypatch):
     restored = Tournament.from_dict(record)
 
     assert restored.rounds[0][0].finish is None
+
+
+def make_pc(name):
+    stats = {"strength": 14, "animalHandling": 0, "ac": 14, "proficiency": 2, "shield_proficient": False}
+    return Npc(name, "Human", "Damaran", stats, pc=True)
+
+
+def test_pc_matches_are_skipped_by_auto_play_and_rejected_by_play_match(monkeypatch):
+    npcs = [make_pc("P1"), make_npc("N2"), make_npc("N3"), make_npc("N4")]
+    t = Tournament(npcs, "given", third_place=False)
+    favor_lower_seed(monkeypatch, t.seeded)
+    pc_match = t.rounds[0][0]
+
+    with pytest.raises(ValueError):
+        t.play_match(pc_match)
+    assert t.run() is None
+    assert pc_match.winner is None
+    assert t.rounds[0][1].winner is not None
+    assert t.next_manual_match() is pc_match
+
+
+def test_pc_match_played_by_session_unblocks_auto_play(monkeypatch):
+    npcs = [make_pc("P1"), make_npc("N2"), make_npc("N3"), make_npc("N4")]
+    t = Tournament(npcs, "given", third_place=False)
+    favor_lower_seed(monkeypatch, t.seeded)
+    while not t.is_complete:
+        t.run()
+        match = t.next_manual_match()
+        if match is None:
+            break
+        session = t.start_session(match)
+        session.auto_until_manual()
+        while session.result is None:
+            session.submit(1 if session.request.kind == "maneuver_choice" else 10)
+            session.auto_until_manual()
+        t.finish_session()
+        assert match.winner is not None
+
+    assert t.is_complete
+    assert t.next_manual_match() is None
+
+
+def test_pc_session_survives_save_and_resume():
+    t = Tournament([make_pc("P1"), make_npc("N2")], "given", third_place=False)
+    session = t.start_session(t.rounds[0][0])
+    session.submit(2)
+
+    restored = Tournament.from_dict(t.to_dict())
+
+    assert restored.session.rolls == [2]
+    assert restored.session.request.kind == "maneuver"
+    assert restored.rounds[0][0].a.pc

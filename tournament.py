@@ -25,6 +25,10 @@ class Match:
     def is_bye(self) -> bool:
         return (self.a is None) != (self.b is None)
 
+    @property
+    def has_pc(self) -> bool:
+        return any(n is not None and n.pc for n in (self.a, self.b))
+
 
 def stats_score(npc: Npc) -> int:
     return (
@@ -136,6 +140,10 @@ class Tournament:
             matches.append(third)
         return matches
 
+    def next_manual_match(self) -> Match | None:
+        """First pending match involving a PC, which only a roll-by-roll session can play."""
+        return next((m for m in self.pending_matches() if m.has_pc and not m.is_bye), None)
+
     def _require_idle(self) -> None:
         if self.session is not None:
             raise RuntimeError("A stepped match is in progress")
@@ -159,6 +167,8 @@ class Tournament:
         """Auto-simulate one match."""
         self._require_idle()
         self._require_pending(match)
+        if match.has_pc:
+            raise ValueError("Matches with a player character must be played roll by roll")
         self.ensure_odds(match)
         match.result = joust.run_match(
             match.a, match.b, self.lance_limit, self.jouster(match.a), self.jouster(match.b)
@@ -242,21 +252,25 @@ class Tournament:
         self._pre_match = {}
 
     def play_round(self) -> list[Match]:
-        """Auto-play everything pending in the current round. Returns the round just played."""
+        """Auto-play everything pending in the current round, leaving PC matches for a session."""
         if self.is_complete:
             raise RuntimeError("Tournament is already complete")
         current = self.rounds[-1]
         for match in current:
-            if match.winner is None:
+            if match.winner is None and not match.has_pc:
                 self.play_match(match)
         third = self.third_place_match
-        if third is not None and third.winner is None:
+        if third is not None and third.winner is None and not third.has_pc:
             self.play_match(third)
         return current
 
-    def run(self) -> Npc:
+    def run(self) -> Npc | None:
+        """Auto-play until done or only PC matches remain; returns the champion if decided."""
         while not self.is_complete:
+            before = len(self.pending_matches()), len(self.rounds)
             self.play_round()
+            if (len(self.pending_matches()), len(self.rounds)) == before:
+                break
         return self.champion
 
     def round_name(self, index: int) -> str:

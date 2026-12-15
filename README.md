@@ -16,6 +16,7 @@ Rules reference: [JOUSTING_RULES.md](JOUSTING_RULES.md) (from [Homebrew Homuncul
   - **Match**: a single match between two roster NPCs, played roll by roll.
   - **NPCs**: create, edit, delete and generate NPCs. Selecting one shows its maneuver d100 ranges, and a lookup box turns a physically rolled d100 into a maneuver.
 - **Manual rolling**: in a roll-by-roll match, each prompt shows the die, modifier and target. Type the die result (the preview shows the outcome) or click Auto-roll. Both riders' tendency tables stay visible for the maneuver rolls.
+- **Player characters**: tick "Player character" when creating an NPC. A PC has no tendencies; the player picks the maneuver each pass and enters every one of the PC's dice. Matches with a PC are never auto-simulated: Auto-play and Sim stop at them and open roll by roll, where the opponent's dice are rolled automatically.
 
 ## Project Structure
 
@@ -90,9 +91,12 @@ A match ends when one jouster is unhorsed (and the other is not), or when a jous
     "braced": 25,
     "highInSaddle": 22,
     "eyesFixed": 17
-  }
+  },
+  "pc": false
 }
 ```
+
+`pc` marks a player character (its `tendencies` are `{}`); records without it are NPCs.
 
 ## Roadmap / Known TODOs
 

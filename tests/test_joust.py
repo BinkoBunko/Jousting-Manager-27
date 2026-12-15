@@ -174,3 +174,50 @@ def test_match_session_auto_roll_completes_a_match():
     assert session.result.winner.name in ("A", "B")
     with pytest.raises(RuntimeError):
         session.submit(1)
+
+
+def make_pc(name="Pip"):
+    stats = {"strength": 14, "animalHandling": 6, "ac": 14, "proficiency": 2, "shield_proficient": True}
+    return Npc(name, "Human", "Damaran", stats, pc=True)
+
+
+def test_pc_dice_are_manual_and_npc_dice_are_not():
+    session = joust.MatchSession(make_pc(), make_npc("Bot"))
+
+    assert session.has_pc
+    assert session.request.kind == "maneuver_choice"
+    assert session.request.manual
+    session.submit(1)  # Pip: none
+    assert session.request.kind == "maneuver"
+    assert not session.request.manual
+
+
+def test_pc_maneuver_choice_maps_roll_to_maneuver_in_order():
+    assert joust.drive(joust.choose_maneuver_steps(make_pc()), lambda _request: 2) == "aggressive"
+    assert joust.drive(joust.choose_maneuver_steps(make_pc()), lambda _request: 6) == "eyesFixed"
+
+
+def test_pc_maneuver_choice_rejects_out_of_range():
+    session = joust.MatchSession(make_pc(), make_npc("Bot"))
+
+    with pytest.raises(ValueError):
+        session.submit(7)
+
+
+def test_auto_until_manual_stops_at_each_pc_die(monkeypatch):
+    session = joust.MatchSession(make_npc("Bot"), make_pc())
+    script_rolls(monkeypatch, 100, 100, 100)
+
+    session.auto_until_manual()
+
+    # Bot's maneuver rolls first, then Pip's choice pauses.
+    assert session.request.kind == "maneuver_choice"
+    assert len(session.rolls) == 1
+
+
+def test_auto_until_manual_finishes_npc_only_match():
+    session = joust.MatchSession(make_npc("A"), make_npc("B"))
+
+    session.auto_until_manual()
+
+    assert session.result is not None

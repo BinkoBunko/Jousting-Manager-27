@@ -122,3 +122,15 @@ def test_npc_id_is_unique_and_round_trips():
 
     assert a.id != b.id
     assert Npc.from_dict(a.to_dict()).id == a.id
+
+
+def test_pc_flag_round_trips_and_defaults_false_for_legacy_records():
+    pc = Npc("Ser Pip", "Human", "Damaran", {"strength": 12, "animalHandling": 2, "ac": 16}, pc=True)
+
+    assert pc.tendencies == {}
+    assert pc.to_dict()["pc"] is True
+    assert Npc.from_dict(pc.to_dict()).pc is True
+
+    legacy = pc.to_dict()
+    del legacy["pc"]
+    assert Npc.from_dict(legacy).pc is False

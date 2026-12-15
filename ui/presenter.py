@@ -49,11 +49,15 @@ class Store:
         db.delete_tournament(tournament_id, self.tournaments_path)
 
 
+def display_name(npc: Npc) -> str:
+    return f"{npc.name} (PC)" if npc.pc else npc.name
+
+
 def npc_labels(npcs) -> dict[str, Npc]:
-    """Unique display label per NPC; duplicate names get a short id suffix."""
+    """Unique display label per NPC; duplicate names get a short id suffix, PCs a (PC) tag."""
     counts = Counter(npc.name for npc in npcs)
     return {
-        (npc.name if counts[npc.name] == 1 else f"{npc.name} #{npc.id[:4]}"): npc
+        display_name(npc) if counts[npc.name] == 1 else f"{display_name(npc)} #{npc.id[:4]}": npc
         for npc in npcs
     }
 
@@ -109,6 +113,8 @@ def request_formula(request: joust.RollRequest) -> str:
     text = f"d{request.sides}"
     if request.modifier:
         text += f" {_signed(request.modifier)}"
+    if request.kind == "maneuver_choice":
+        return "Player picks the maneuver"
     if request.kind == "attack":
         text += f" vs AC {request.target}"
     elif request.kind == "brace":
@@ -132,6 +138,9 @@ def roll_preview(request: joust.RollRequest, value: int) -> str:
     """What a die result would mean for the pending request, without applying it."""
     total = value + request.modifier
     target = request.target
+    if request.kind == "maneuver_choice":
+        name = list(joust.MANEUVERS)[value - 1]
+        return f"{MANEUVER_LABELS[name]} ({maneuver_effects(name)})"
     if request.kind == "maneuver" and request.npc is not None:
         return lookup_maneuver(request.npc, value)
     if request.kind == "attack" and target is not None:
@@ -158,6 +167,7 @@ def form_values(npc: Npc) -> dict:
         "ac": str(npc.stats["ac"]),
         "proficiency": str(npc.stats["proficiency"]),
         "shield": bool(npc.stats.get("shield_proficient")),
+        "pc": npc.pc,
     }
     values.update({name: str(npc.tendencies.get(name, 0)) for name in TENDENCY_ORDER})
     return values
@@ -188,13 +198,16 @@ def npc_from_form(values: dict, existing: Npc | None = None) -> Npc:
         "ac": number("ac", "AC", 0),
         "shield_proficient": bool(values.get("shield")),
     }
-    tendencies = {name: number(name, MANEUVER_LABELS[name], 0) for name in TENDENCY_ORDER}
-    total = sum(tendencies.values())
-    if total != 100:
-        raise ValueError(f"Tendencies must total 100 (currently {total})")
+    pc = bool(values.get("pc"))
+    tendencies = {}
+    if not pc:
+        tendencies = {name: number(name, MANEUVER_LABELS[name], 0) for name in TENDENCY_ORDER}
+        total = sum(tendencies.values())
+        if total != 100:
+            raise ValueError(f"Tendencies must total 100 (currently {total})")
     return Npc(
         text("name", "Name"), text("race", "Race"), text("nationality", "Nationality"),
-        stats, tendencies, existing.id if existing else None,
+        stats, tendencies, existing.id if existing else None, pc,
     )
 
 

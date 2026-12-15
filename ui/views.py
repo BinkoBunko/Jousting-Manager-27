@@ -141,6 +141,10 @@ class NpcForm(ctk.CTkToplevel):
         if values["shield"]:
             self.shield.select()
         self.shield.grid(row=row, column=1, sticky="w", padx=12, pady=3)
+        self.pc = ctk.CTkCheckBox(self, text="Player character (player rolls)", command=self._update_total)
+        if values["pc"]:
+            self.pc.select()
+        self.pc.grid(row=row, column=0, sticky="w", padx=12, pady=3)
 
         ctk.CTkLabel(self, text="Tendencies (d100 faces)", font=ctk.CTkFont(weight="bold")).grid(
             row=row + 1, column=0, columnspan=2, sticky="w", padx=12, pady=(10, 0)
@@ -168,6 +172,12 @@ class NpcForm(ctk.CTkToplevel):
         self.after(100, lambda: (self.lift(), self.grab_set()))
 
     def _update_total(self):
+        is_pc = bool(self.pc.get())
+        for key in TENDENCY_ORDER:
+            self.entries[key].configure(state="disabled" if is_pc else "normal")
+        if is_pc:
+            self.total.configure(text="Players choose their maneuvers; no tendencies.")
+            return
         try:
             total = sum(int(self.entries[key].get() or 0) for key in TENDENCY_ORDER)
         except ValueError:
@@ -178,6 +188,7 @@ class NpcForm(ctk.CTkToplevel):
     def _save(self):
         values = {key: entry.get() for key, entry in self.entries.items()}
         values["shield"] = bool(self.shield.get())
+        values["pc"] = bool(self.pc.get())
         try:
             npc = presenter.npc_from_form(values, self.existing)
         except ValueError as error:
@@ -202,7 +213,7 @@ class NpcPicker(ctk.CTkScrollableFrame):
         self._buttons = {}
         for npc in npcs:
             button = ctk.CTkButton(
-                self, text=npc.name, anchor="w", fg_color="transparent", text_color=("gray10", "gray90"),
+                self, text=presenter.display_name(npc), anchor="w", fg_color="transparent", text_color=("gray10", "gray90"),
                 command=lambda n=npc: self.select(n),
             )
             button.pack(fill="x", pady=1)
@@ -612,8 +623,11 @@ class TournamentView(ctk.CTkFrame):
         if not self._busy:
             MatchEditDialog(self, self.tournament, match, lambda: self._run_task(lambda: None))
 
-    def _run_task(self, work):
-        """Run `work` and the odds pricing off the UI thread, then save and re-render."""
+    def _run_task(self, work, open_pc_match=False):
+        """Run `work` and the odds pricing off the UI thread, then save and re-render.
+
+        With `open_pc_match`, the first pending PC match is then opened for roll-by-roll play.
+        """
         if self._busy:
             return
         self._busy = True
@@ -631,19 +645,23 @@ class TournamentView(ctk.CTkFrame):
                 done.put(error)
 
         threading.Thread(target=worker, daemon=True).start()
-        self._poll(done)
+        self._poll(done, open_pc_match)
 
-    def _poll(self, done):
+    def _poll(self, done, open_pc_match=False):
         try:
             error = done.get_nowait()
         except queue.Empty:
-            self.after(50, lambda: self._poll(done))
+            self.after(50, lambda: self._poll(done, open_pc_match))
             return
         self._busy = False
         self._save()
         self._render()
         if error is not None:
             _message(self, "Tournament", f"Something went wrong: {error}")
+        elif open_pc_match and self.tournament.session is None:
+            match = self.tournament.next_manual_match()
+            if match is not None:
+                self._step(match)
 
     def _render(self):
         t = self.tournament
@@ -679,9 +697,10 @@ class TournamentView(ctk.CTkFrame):
                 row.pack(fill="x")
                 self._match_labels(row, match)
                 if any(match is m for m in pending) and not match.is_bye:
-                    ctk.CTkButton(row, text="Auto", width=60, command=lambda m=match: self._auto(m)).pack(
-                        side="right", padx=2
-                    )
+                    ctk.CTkButton(
+                        row, text="Play (PC)" if match.has_pc else "Auto", width=70 if match.has_pc else 60,
+                        command=lambda m=match: self._auto(m),
+                    ).pack(side="right", padx=2)
                     ctk.CTkButton(row, text="Roll by roll", width=90, command=lambda m=match: self._step(m)).pack(
                         side="right", padx=2
                     )
@@ -743,18 +762,22 @@ class TournamentView(ctk.CTkFrame):
             window.destroy()
             action(match)
 
-        ctk.CTkButton(buttons, text="Auto", width=100, command=lambda: run(self._auto)).pack(side="left", padx=6)
+        if not match.has_pc:
+            ctk.CTkButton(buttons, text="Auto", width=100, command=lambda: run(self._auto)).pack(side="left", padx=6)
         ctk.CTkButton(buttons, text="Roll by roll", width=100, command=lambda: run(self._step)).pack(side="left", padx=6)
         window.after(100, lambda: (window.lift(), window.grab_set()))
 
     def _auto(self, match):
+        if match.has_pc:
+            self._step(match)  # NPC dice auto-roll up to the first PC die
+            return
         self._run_task(lambda: self.tournament.play_match(match))
 
     def _auto_round(self):
-        self._run_task(self.tournament.play_round)
+        self._run_task(self.tournament.play_round, open_pc_match=True)
 
     def _auto_all(self):
-        self._run_task(self.tournament.run)
+        self._run_task(self.tournament.run, open_pc_match=True)
 
     def _step(self, match):
         if self._busy:
